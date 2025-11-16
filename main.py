@@ -346,7 +346,18 @@ async def process_image(file: UploadFile = File(...), use_real_pipeline: bool = 
             image = Image.open(io.BytesIO(contents)).convert('RGB')
             image_array = np.array(image)
         
-        # 1. Restoration
+        # IMPORTANT: OCR MUST RUN ON ORIGINAL IMAGE BEFORE RESTORATION
+        # Restoration denoising can destroy text clarity that OCR needs
+        original_image_for_ocr = image_array.copy()
+        
+        # 1. OCR on ORIGINAL image (before restoration/enhancement)
+        ocr_result = {"text": "", "language": "unknown"}
+        if ocr_engine:
+            ocr_result = ocr_engine.extract(original_image_for_ocr)
+            if script_hint and script_hint.lower() != 'auto':
+                ocr_result['language'] = script_hint.lower()
+        
+        # 2. Restoration (for visual output only)
         restoration_result = None
         if restoration:
             restored = restoration.restore(image_array, denoise=True, enhance=True)
@@ -357,7 +368,7 @@ async def process_image(file: UploadFile = File(...), use_real_pipeline: bool = 
             }
             image_array = restored
         
-        # 2. Colorization
+        # 3. Colorization (on restored image for visual output)
         colorization_result = None
         if colorizer:
             colorized = colorizer.auto_colorize(image_array)
@@ -366,13 +377,6 @@ async def process_image(file: UploadFile = File(...), use_real_pipeline: bool = 
                 "image": image_to_base64(colorized),
                 "engine": "SimpleColorization"
             }
-        
-        # 3. OCR (FULL IMAGE) - include optional script hint override
-        ocr_result = {"text": "", "language": "unknown"}
-        if ocr_engine:
-            ocr_result = ocr_engine.extract(image_array)
-            if script_hint and script_hint.lower() != 'auto':
-                ocr_result['language'] = script_hint.lower()
         
         # 4. Text Recovery
         repaired_text, matches = recover_missing_text(ocr_result.get('language', ''), ocr_result.get('text', ''))

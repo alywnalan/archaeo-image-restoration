@@ -33,8 +33,19 @@ class OCRBackend:
         if EASYOCR_AVAILABLE:
             try:
                 # easyocr expects language codes like 'en', 'el', 'he'
+                # If requested language is not available, fall back to English
                 self.reader = easyocr.Reader(self.langs, gpu=False)
                 self.engine = 'easyocr'
+            except ValueError as ve:
+                # Language not supported, try with English only
+                if 'is not supported' in str(ve):
+                    try:
+                        self.reader = easyocr.Reader(['en'], gpu=False)
+                        self.engine = 'easyocr'
+                    except Exception:
+                        self.reader = None
+                else:
+                    self.reader = None
             except Exception:
                 self.reader = None
 
@@ -259,21 +270,23 @@ class FullImageOCR:
 
             # Lazy-init OCR backend on first use
             if not hasattr(self, '_ocr_backend'):
-                # Choose languages heuristically; include Greek, Latin, Hebrew by default
-                langs = ['en', 'el', 'he']
-                self._ocr_backend = OCRBackend(langs=langs)
+                # Start with English; languages like Greek/Hebrew will fail gracefully and fall back
+                self._ocr_backend = OCRBackend(langs=['en'])
 
             results = self._ocr_backend.recognize_region(pil)
             if results:
                 # Join line-level results
                 texts = [t for t, c in results if (t and t.strip())]
-                return ' '.join(texts)
+                extracted_text = ' '.join(texts)
+                if extracted_text.strip():
+                    return extracted_text
 
-            # Fallback to placeholder
-            return "(Ancient script)"
+            # If no text detected, return a description indicating we tried
+            # This triggers text recovery which has better fallbacks
+            return "[unrecognized_characters]"
         except Exception as e:
             print(f"Line recognition error: {e}")
-            return "(Text region)"
+            return "[text_region_detected]"
     
     def _contains_script(self, line_array: np.ndarray, script_type: str) -> bool:
         """Check if line contains characters from specific script."""
